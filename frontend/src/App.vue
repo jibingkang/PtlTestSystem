@@ -44,6 +44,10 @@
                 <el-icon><Sunny /></el-icon>
                 <span>点灯测试</span>
               </el-menu-item>
+              <el-menu-item index="/pageflip">
+                <el-icon><Sort /></el-icon>
+                <span>翻页测试</span>
+              </el-menu-item>
             </el-sub-menu>
 
             <el-menu-item index="/callback">
@@ -72,7 +76,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Location, Monitor, Sunny, Bell, Setting, Download, Upload, Refresh, CircleCheck } from '@element-plus/icons-vue'
+import { Location, Monitor, Sunny, Bell, Setting, Download, Upload, Refresh, CircleCheck, Sort } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const activeMenu = computed(() => route.path)

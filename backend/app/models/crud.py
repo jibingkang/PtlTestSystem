@@ -3,7 +3,7 @@
 """
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from .database import Base, Tag, Router, Style, SystemConfig, Task
+from .database import Base, Tag, Router, Style, SystemConfig, Task, PageFlipRecord
 from datetime import datetime
 import json
 
@@ -341,3 +341,88 @@ def delete_task(db, task_id):
         db.commit()
         return True
     return False
+
+
+# ========== 翻页测试数据操作 ==========
+
+def create_flip_record(db, data):
+    """创建翻页测试数据记录"""
+    record = PageFlipRecord(
+        mac=data.get("mac"),
+        style_id=data.get("style_id"),
+        style_name=data.get("style_name", ""),
+        mappingtype=data.get("mappingtype", 791),
+        ledrgb=data.get("ledrgb", "ff0000"),
+        ledmode=data.get("ledmode", 0),
+        outtime=data.get("outtime", 30),
+        fields_json=data.get("fields_json", "{}"),
+        update_status=data.get("update_status", 0)
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+def batch_create_flip_records(db, records_data):
+    """批量创建翻页测试数据记录"""
+    created = []
+    for data in records_data:
+        record = PageFlipRecord(
+            mac=data.get("mac"),
+            style_id=data.get("style_id"),
+            style_name=data.get("style_name", ""),
+            mappingtype=data.get("mappingtype", 791),
+            ledrgb=data.get("ledrgb", "ff0000"),
+            ledmode=data.get("ledmode", 0),
+            outtime=data.get("outtime", 30),
+            fields_json=data.get("fields_json", "{}"),
+            update_status=0
+        )
+        db.add(record)
+        created.append(record)
+    db.commit()
+    return created
+
+def update_flip_record(db, record_id, data):
+    """更新翻页测试数据"""
+    record = db.query(PageFlipRecord).filter(PageFlipRecord.id == record_id).first()
+    if not record:
+        return None
+    record.mac = data.get("mac", record.mac)
+    record.ledrgb = data.get("ledrgb", record.ledrgb)
+    record.ledmode = data.get("ledmode", record.ledmode)
+    record.outtime = data.get("outtime", record.outtime)
+    record.fields_json = data.get("fields_json", record.fields_json)
+    if "update_status" in data:
+        record.update_status = data["update_status"]
+    db.commit()
+    db.refresh(record)
+    return record
+
+def get_flip_records(db, style_id=None):
+    """获取翻页测试数据，可选按模板ID过滤"""
+    query = db.query(PageFlipRecord)
+    if style_id is not None:
+        query = query.filter(PageFlipRecord.style_id == style_id)
+    return query.order_by(PageFlipRecord.mac, PageFlipRecord.id).all()
+
+def delete_flip_record(db, record_id):
+    """删除单条翻页测试数据"""
+    record = db.query(PageFlipRecord).filter(PageFlipRecord.id == record_id).first()
+    if record:
+        db.delete(record)
+        db.commit()
+        return True
+    return False
+
+def delete_flip_by_mac(db, mac):
+    """按MAC删除翻页测试数据"""
+    count = db.query(PageFlipRecord).filter(PageFlipRecord.mac == mac).delete()
+    db.commit()
+    return count
+
+def clear_flip_records(db):
+    """清空所有翻页测试数据"""
+    count = db.query(PageFlipRecord).delete()
+    db.commit()
+    return count

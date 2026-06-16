@@ -120,3 +120,20 @@ class Task(Base):
     
     created_at = Column(DateTime, default=datetime.now, comment="任务开始时间")
     finished_at = Column(DateTime, comment="任务结束时间")
+
+
+class PageFlipRecord(Base):
+    """翻页测试数据记录"""
+    __tablename__ = "page_flip_records"
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    mac = Column(String(50), index=True, nullable=False, comment="标签MAC地址")
+    style_id = Column(Integer, nullable=False, comment="模板ID")
+    style_name = Column(String(100), comment="模板名称")
+    mappingtype = Column(Integer, default=791, comment="映射类型")
+    ledrgb = Column(String(10), default="ff0000", comment="亮灯颜色")
+    ledmode = Column(Integer, default=0, comment="亮灯模式")
+    outtime = Column(Integer, default=30, comment="超时时间(秒)")
+    fields_json = Column(Text, comment="模板字段JSON")
+    update_status = Column(Integer, default=0, comment="更新状态: 0=未更新, 1=成功, 2=失败")
+    created_at = Column(DateTime, default=datetime.now, comment="创建时间")

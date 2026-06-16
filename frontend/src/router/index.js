@@ -8,6 +8,7 @@ import CallbackMonitor from '../views/CallbackMonitor.vue'
 import Config from '../views/Config.vue'
 
 import TaskHistory from '../views/TaskHistory.vue'
+import PageFlipTest from '../views/PageFlipTest.vue'
 
 const routes = [
   {
@@ -53,6 +54,11 @@ const routes = [
     path: '/tasks',
     name: 'TaskHistory',
     component: TaskHistory
+  },
+  {
+    path: '/pageflip',
+    name: 'PageFlipTest',
+    component: PageFlipTest
   }
 ]
 

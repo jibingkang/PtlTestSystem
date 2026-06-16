@@ -11,7 +11,7 @@ import uvicorn
 
 from app.core.config import settings
 from app.core.websocket import manager
-from app.api import proxy, callback, config, sync, task
+from app.api import proxy, callback, config, sync, task, page_flip
 from app.services.log_service import log_service
 from app.models.crud import init_db
 
@@ -72,6 +72,7 @@ app.include_router(callback.router, prefix="/api")
 app.include_router(config.router, prefix="/api")
 app.include_router(sync.router, prefix="/api")
 app.include_router(task.router, prefix="/api")
+app.include_router(page_flip.router, prefix="/api")
 
 
 # ==================== WebSocket端点 ====================

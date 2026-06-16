@@ -240,4 +240,37 @@ export const taskApi = {
   }
 }
 
+// ==================== 翻页测试相关API ====================
+
+export const flipApi = {
+  // 获取翻页测试数据
+  getRecords(styleId) {
+    return api.get('/flip/records', { params: { style_id: styleId } })
+  },
+  // 新增翻页测试数据
+  createRecord(data) {
+    return api.post('/flip/records', data)
+  },
+  // 批量导入翻页测试数据
+  batchCreate(data) {
+    return api.post('/flip/records/batch', data)
+  },
+  // 更新翻页测试数据
+  updateRecord(id, data) {
+    return api.put(`/flip/records/${id}`, data)
+  },
+  // 删除单条记录
+  deleteRecord(id) {
+    return api.delete(`/flip/records/${id}`)
+  },
+  // 按MAC批量删除
+  deleteByMac(mac) {
+    return api.delete(`/flip/records/mac/${mac}`)
+  },
+  // 清空所有记录
+  clearAll() {
+    return api.delete('/flip/records')
+  }
+}
+
 export default api
