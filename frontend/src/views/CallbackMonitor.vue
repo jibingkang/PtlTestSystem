@@ -12,6 +12,9 @@
               连接
             </el-button>
             <el-button @click="clearLogs">清空日志</el-button>
+            <el-button v-if="selectedLogs.length > 0" type="danger" @click="batchDeleteLogs">
+              批量删除 ({{ selectedLogs.length }})
+            </el-button>
           </el-space>
         </div>
       </template>
@@ -51,10 +54,12 @@
         </el-form-item>
       </el-form>
 
-      <el-table :data="displayLogs" stripe style="width: 100%" max-height="500">
-        <el-table-column prop="timestamp" label="时间" width="180">
+      <el-table :data="displayLogs" stripe style="width: 100%" max-height="500" @selection-change="handleSelectionChange">
+        <el-table-column type="selection" width="55" />
+        <el-table-column type="index" label="序号" width="55" />
+        <el-table-column prop="timestamp" label="时间" width="200">
           <template #default="scope">
-            {{ formatTime(scope.row.timestamp) }}
+            <span style="white-space: nowrap;">{{ formatTime(scope.row.timestamp) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="type" label="类型" width="120">
@@ -77,9 +82,10 @@
           </template>
         </el-table-column>
         <el-table-column prop="mac" label="MAC地址" width="150" />
-        <el-table-column label="数据">
+        <el-table-column label="操作" width="150">
           <template #default="scope">
             <el-button size="small" @click="showData(scope.row)">查看</el-button>
+            <el-button size="small" type="danger" @click="deleteLog(scope.row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -123,6 +129,8 @@ const dataVisible = ref(false)
 const currentData = ref('')
 const currentPage = ref(1)
 const pageSize = ref(50)
+const selectedLogs = ref([])
+const sentNotifications = new Map()
 
 let ws = null
 let reconnectTimer = null
@@ -194,6 +202,13 @@ const loadLogs = async () => {
 }
 
 const showNotification = (data) => {
+  const key = `${data.type}_${data.mac || data.data?.mac}_${data.result || data.data?.result}_${data.timestamp}`
+  const now = Date.now()
+  const lastSent = sentNotifications.get(key)
+  if (lastSent && now - lastSent < 5000) {
+    return
+  }
+  sentNotifications.set(key, now)
 
   let title = data.type
   let message = ''
@@ -254,6 +269,28 @@ const clearLogs = async () => {
   } catch (error) {
     ElMessage.error('清空日志失败：' + error.message)
   }
+}
+
+const deleteLog = (row) => {
+  const idx = logs.value.indexOf(row);
+  if (idx !== -1) {
+    logs.value.splice(idx, 1);
+    filterLogs();
+  }
+}
+
+const handleSelectionChange = (selection) => {
+  selectedLogs.value = selection;
+}
+
+const batchDeleteLogs = () => {
+  if (selectedLogs.value.length === 0) return;
+  for (const row of selectedLogs.value) {
+    const idx = logs.value.indexOf(row);
+    if (idx !== -1) logs.value.splice(idx, 1);
+  }
+  selectedLogs.value = [];
+  filterLogs();
 }
 
 const filterLogs = () => {

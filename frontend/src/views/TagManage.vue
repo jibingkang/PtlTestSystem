@@ -59,6 +59,7 @@
         :height="500"
       >
         <el-table-column type="selection" width="55" />
+        <el-table-column type="index" label="序号" width="55" />
         <el-table-column prop="mac" label="标签地址" width="130" />
         <el-table-column prop="state" label="状态" width="80">
           <template #default="scope">

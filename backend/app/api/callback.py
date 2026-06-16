@@ -16,7 +16,6 @@ from datetime import datetime
 import logging
 from app.services.log_service import log_service
 from app.core.websocket import manager
-from app.models.crud import SessionLocal, get_task, update_task_stats
 
 logger = logging.getLogger(__name__)
 
@@ -148,19 +147,6 @@ async def receive_update_result(request: Request):
         log_service.add(callback_data)
         await manager.broadcast(callback_data)
 
-        # 更新任务统计（通过cmdtoken匹配任务）
-        cmdtoken = data.get("cmdtoken")
-        if cmdtoken:
-            db = SessionLocal()
-            try:
-                success = data.get("success", data.get("result", False))
-                field = "success_count" if success else "failed_count"
-                update_task_stats(db, cmdtoken, field)
-            except Exception as e:
-                logger.warning(f"更新任务统计失败 (cmdtoken={cmdtoken}, field={field}): {e}")
-            finally:
-                db.close()
-
         return JSONResponse({"resultCode": 10, "resultMsg": "success"})
 
     except Exception as e:
@@ -207,19 +193,6 @@ async def receive_ctrl_shelf_indicator_result(request: Request):
 
         log_service.add(callback_data)
         await manager.broadcast(callback_data)
-
-        # 更新任务统计（通过cmdtoken匹配任务）
-        cmdtoken = data.get("cmdtoken")
-        if cmdtoken:
-            db = SessionLocal()
-            try:
-                success = data.get("success", data.get("result", False))
-                field = "success_count" if success else "failed_count"
-                update_task_stats(db, cmdtoken, field)
-            except Exception as e:
-                logger.warning(f"更新任务统计失败 (cmdtoken={cmdtoken}, field={field}): {e}")
-            finally:
-                db.close()
 
         return JSONResponse({"resultCode": 10, "resultMsg": "success"})
 

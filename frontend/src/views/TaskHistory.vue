@@ -14,7 +14,9 @@
         </div>
       </template>
 
-      <el-table :data="tasks" v-loading="loading" stripe style="width: 100%;">
+      <el-table :data="tasks" v-loading="loading" stripe style="width: 100%;" @selection-change="handleSelectionChange">
+        <el-table-column type="selection" width="55" />
+        <el-table-column type="index" label="序号" width="55" />
         <el-table-column label="任务ID" width="180">
           <template #default="scope">
             <el-tooltip :content="scope.row.task_id" placement="top">
@@ -79,6 +81,11 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <div v-if="selectedTasks.length > 0" style="margin-top: 10px; display: flex; align-items: center; gap: 10px;">
+        <el-button type="danger" @click="batchDelete">批量删除 ({{ selectedTasks.length }})</el-button>
+        <span style="color: #999; font-size: 13px;">已选择 {{ selectedTasks.length }} 条记录</span>
+      </div>
 
       <div style="margin-top: 15px; display: flex; justify-content: center;">
         <el-pagination
@@ -160,6 +167,7 @@ const loading = ref(false);
 const filterType = ref('');
 const detailVisible = ref(false);
 const detailTask = ref(null);
+const selectedTasks = ref([]);
 
 const pagination = reactive({
   page: 1,
@@ -195,6 +203,31 @@ const handleDelete = async (taskId) => {
     loadTasks();
   } catch (e) {
     if (e !== 'cancel') ElMessage.error('删除失败');
+  }
+};
+
+const handleSelectionChange = (selection) => {
+  selectedTasks.value = selection;
+};
+
+const batchDelete = async () => {
+  if (selectedTasks.value.length === 0) return;
+  try {
+    await ElMessageBox.confirm(`确定删除选中的 ${selectedTasks.value.length} 条任务？`, '批量删除', { type: 'warning' });
+    let success = 0, failed = 0;
+    for (const task of selectedTasks.value) {
+      try {
+        await taskApi.deleteTask(task.task_id);
+        success++;
+      } catch (e) {
+        failed++;
+      }
+    }
+    ElMessage.success(`批量删除完成：成功 ${success} 条${failed > 0 ? `，失败 ${failed} 条` : ''}`);
+    selectedTasks.value = [];
+    loadTasks();
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error('批量删除失败');
   }
 };
 

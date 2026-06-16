@@ -405,6 +405,8 @@ const updateStats = reactive({
 let ws = null;
 const wsConnected = ref(false);
 let pendingTimeout = null;
+// 批量操作 API 调用进行中标志，防止竞态导致提前完成任务
+const isApiCallInProgress = ref(false);
 
 // 连接WebSocket监听回调结果
 const connectResultWs = () => {
@@ -435,9 +437,24 @@ const handleCallbackResult = async (data) => {
  (data.data?.result !== undefined ? data.data?.result : false));
  const message = data.message || data.data?.message || '';
 
+ console.log('[回调] 收到回调:', { mac, success, type: data.type, tagStatus: allTags.value.find(t => t.mac === mac)?.updateStatus });
+
  // 在allTags中查找标签
  const tag = allTags.value.find(t => t.mac === mac);
- if (!tag || tag.updateStatus !== 'sent') return;
+ if (!tag) {
+ console.warn('[回调] 未找到标签MAC:', mac);
+ return;
+ }
+
+ // 状态检查：只处理还在等待回调的标签（sent/updating），已完成的忽略（防重复处理）
+ if (tag.updateStatus === 'success' || tag.updateStatus === 'failed' || tag.updateStatus === 'timeout') {
+ console.warn('[回调] 标签已处理过（忽略重复回调）:', { mac, status: tag.updateStatus });
+ return;
+ }
+ if (tag.updateStatus !== 'sent' && tag.updateStatus !== 'updating') {
+ console.warn('[回调] 标签状态不匹配（忽略）:', { mac, status: tag.updateStatus });
+ return;
+ }
 
  // 记录回调收到时间（来自callback timestamp）
  const endTime = data.timestamp || new Date().toISOString();
@@ -461,7 +478,10 @@ const handleCallbackResult = async (data) => {
  }
 
  // 单个/批量模式：更新统计和状态
- if (!currentTaskId.value) return;
+ if (!currentTaskId.value) {
+ console.warn('[回调] 无活跃任务（忽略）:', { mac, currentTaskId: currentTaskId.value });
+ return;
+ }
 
  if (success) {
  tag.updateStatus = 'success';
@@ -472,7 +492,12 @@ const handleCallbackResult = async (data) => {
  updateStats.failed++;
  try { await taskApi.updateTaskStats(currentTaskId.value, { field: 'failed_count', increment: 1 }); } catch (e) {}
  }
+ // 仅在pending>0时递减（pending=-1表示API调用进行中，不递减）
+ if (updateStats.pending > 0) {
  updateStats.pending = Math.max(0, updateStats.pending - 1);
+ }
+
+ console.log('[回调] 状态已更新:', { mac, newStatus: tag.updateStatus, pending: updateStats.pending });
 
  // 记录标签结果
  const idx2 = tagResults.value.findIndex(r => r.mac === mac);
@@ -529,6 +554,8 @@ const loadConfig = async () => {
  config.ptlBaseUrl = data.ptl_base_url;
  }
  console.log('系统配置:', config);
+ console.log('当前点灯路径:', config.lightTagsLedPath);
+ console.log('当前刷屏路径:', config.updateScreenPath);
  }
  catch (error) {
  console.error('加载配置失败:', error);
@@ -855,6 +882,30 @@ const resetFilter = () => {
  filter.state = '';
  pagination.currentPage = 1;
 };
+// ==================== 响应格式兼容工具 ====================
+
+// 判断 API 响应是否成功，兼容多种 PTL 响应格式
+const isApiSuccess = (response) => {
+ if (!response) return false;
+ if (response.resultCode === 10) return true;
+ // 兼容 datalist 包裹格式: {datalist: [{resultCode: 10}]}
+ if (Array.isArray(response.datalist) && response.datalist.length > 0) {
+ return response.datalist.every(item => item.resultCode === 10);
+ }
+ // 兼容数组响应格式: [{resultCode: 10}]
+ if (Array.isArray(response) && response.length > 0) {
+ return response.every(item => item.resultCode === 10);
+ }
+ return false;
+};
+
+// 获取 API 错误消息
+const getApiErrorMsg = (response) => {
+ if (!response) return '未知错误';
+ return response.resultMsg || response.resultMessage || 
+ (Array.isArray(response) && response[0]?.resultMsg) || '未知错误';
+};
+
 // 刷屏: 单个模式
 const executeSingleRefresh = async () => {
  if (multipleSelection.value.length === 0) {
@@ -866,13 +917,14 @@ const executeSingleRefresh = async () => {
  return;
  }
  loading.value = true;
+ isApiCallInProgress.value = true;
  // 重置统计
  updateStats.total = multipleSelection.value.length;
  updateStats.sent = 0;
  updateStats.success = 0;
  updateStats.failed = 0;
  updateStats.pending = 0;
- // 标记所有选中标签为发送中
+ // 标记所有选中标签为更新中
  multipleSelection.value.forEach(tag => { tag.updateStatus = 'updating'; });
  
  let sentCount = 0;
@@ -923,7 +975,7 @@ const executeSingleRefresh = async () => {
  ...tag.customFields
  };
  const response = await screenApi.updateScreen(data, config.updateScreenPath);
- if (response && response.resultCode === 10) {
+ if (isApiSuccess(response)) {
  sentCount++;
  tag.updateStatus = 'sent';
  updateStats.sent++;
@@ -933,7 +985,7 @@ const executeSingleRefresh = async () => {
  } else {
  tag.updateStatus = 'failed';
  updateStats.failed++;
- failedTags.push({ mac: tag.mac, msg: response?.resultMsg || '未知错误' });
+ failedTags.push({ mac: tag.mac, msg: getApiErrorMsg(response) });
  try { await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: 1 }); } catch (e) {}
  }
  }
@@ -944,7 +996,7 @@ const executeSingleRefresh = async () => {
  try { await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: 1 }); } catch (e) {}
  }
  }
- 
+
  // 设置超时：10分钟后未收到回调的标记为超时
  pendingTimeout = setTimeout(async () => {
  let timeoutCount = 0;
@@ -981,6 +1033,7 @@ const executeSingleRefresh = async () => {
  ElMessage.error('刷屏失败: ' + error.message);
  }
  finally {
+ isApiCallInProgress.value = false;
  loading.value = false;
  }
 };
@@ -991,6 +1044,7 @@ const executeSingleLight = async () => {
  return;
  }
  loadingLight.value = true;
+ isApiCallInProgress.value = true;
  // 重置统计
  updateStats.total = multipleSelection.value.length;
  updateStats.sent = 0;
@@ -1045,7 +1099,8 @@ const executeSingleLight = async () => {
  cmdtoken: cmdtoken
  };
  const response = await screenApi.lightTagLed(data, config.lightTagsLedPath);
- if (response && response.resultCode === 10) {
+ console.log('点灯响应:', JSON.stringify(response));
+ if (isApiSuccess(response)) {
  sentCount++;
  tag.updateStatus = 'sent';
  updateStats.sent++;
@@ -1054,7 +1109,7 @@ const executeSingleLight = async () => {
  } else {
  tag.updateStatus = 'failed';
  updateStats.failed++;
- failedTags.push({ mac: tag.mac, msg: response?.resultMsg || '未知错误' });
+ failedTags.push({ mac: tag.mac, msg: getApiErrorMsg(response) });
  try { await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: 1 }); } catch (e) {}
  }
  }
@@ -1101,10 +1156,10 @@ const executeSingleLight = async () => {
  ElMessage.error('点灯失败: ' + error.message);
  }
  finally {
+ isApiCallInProgress.value = false;
  loadingLight.value = false;
  }
 };
-
 // ==================== 排队模式工具函数 ====================
 
 // 等待指定MAC的回调结果
@@ -1136,7 +1191,7 @@ const executeBatchRefresh = async () => {
  updateStats.sent = 0;
  updateStats.success = 0;
  updateStats.failed = 0;
- updateStats.pending = 0;
+ updateStats.pending = -1;
  multipleSelection.value.forEach(tag => { tag.updateStatus = 'updating'; });
 
  const cmdtoken = Date.now().toString();
@@ -1161,6 +1216,7 @@ const executeBatchRefresh = async () => {
  }); } catch (e) { console.warn('创建任务失败:', e); }
 
  try {
+ isApiCallInProgress.value = true;
  const tagsData = multipleSelection.value.map(tag => ({
  mac: tag.mac,
  mappingtype: form.mappingtype,
@@ -1171,13 +1227,13 @@ const executeBatchRefresh = async () => {
  cmdtoken: cmdtoken,
  ...tag.customFields
  }));
-
  const response = await screenApi.updateScreen(tagsData, config.updateScreenPath);
-
- if (response && response.resultCode === 10) {
- multipleSelection.value.forEach(tag => { tag.updateStatus = 'sent'; });
+ if (isApiSuccess(response)) {
+ multipleSelection.value.forEach(tag => {
+ if (tag.updateStatus === 'updating') tag.updateStatus = 'sent';
+ });
  updateStats.sent = tagsData.length;
- updateStats.pending = tagsData.length;
+ updateStats.pending = tagsData.length - updateStats.success - updateStats.failed;
  await taskApi.updateTaskStats(cmdtoken, { field: 'sent_count', increment: tagsData.length });
  ElMessage.success(`批量刷屏已发送 ${tagsData.length} 个标签，等待回调确认...`);
  } else {
@@ -1187,13 +1243,13 @@ const executeBatchRefresh = async () => {
  ElMessage.error('批量刷屏请求失败');
  }
  } catch (error) {
- multipleSelection.value.forEach(tag => { tag.updateStatus = 'failed'; });
- updateStats.failed = multipleSelection.value.length;
- await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: multipleSelection.value.length });
- ElMessage.error('批量刷屏失败: ' + (error.message || '网络错误'));
+ // 不标记为失败：PTL可能已收到请求并在处理，后续回调会更新真实状态
+ ElMessage.warning('批量刷屏请求超时，等待回调确认...');
+ } finally {
+ isApiCallInProgress.value = false;
+ loading.value = false;
  }
 
- // 整体超时处理
  pendingTimeout = setTimeout(async () => {
  let timeoutCount = 0;
  const now = new Date().toISOString();
@@ -1214,7 +1270,15 @@ const executeBatchRefresh = async () => {
  try { await taskApi.completeTask(cmdtoken, updateStats.failed > 0 ? 'partial' : 'completed', tagResults.value); } catch (e) {}
  }, 600000);
 
- loading.value = false;
+ // API调用完成后再检查一次：所有回调可能已在调用期间到达
+ if (updateStats.pending === 0 && currentTaskId.value) {
+ if (pendingTimeout) clearTimeout(pendingTimeout);
+ const taskId = currentTaskId.value;
+ currentTaskId.value = '';
+ storage.remove('screenRefresh.currentTaskId');
+ try { taskApi.completeTask(taskId, updateStats.failed > 0 ? 'partial' : 'completed', tagResults.value).catch(() => {}); } catch (e) {}
+ }
+
 };
 
 // ==================== 刷屏: 排队模式 ====================
@@ -1252,7 +1316,8 @@ const executeSequentialRefresh = async () => {
  const templateName = styles.value.find(s => s.id === form.styleid || s.styleId === form.styleid);
  try { await taskApi.createTask({
  task_id: cmdtoken, type: 'refresh', description: '刷屏(排队)',
- cmdtoken: cmdtoken, style_id: form.styleid, style_name: templateName?.name || '',
+ cmdtoken: cmdtoken, style_id: form.styleid,
+ style_name: templateName?.name || '',
  total_count: multipleSelection.value.length,
  tags: multipleSelection.value.map(t => t.mac)
  }); } catch (e) { console.warn('创建任务失败:', e); }
@@ -1276,7 +1341,7 @@ const executeSequentialRefresh = async () => {
 
  const response = await screenApi.updateScreen(data, config.updateScreenPath);
 
- if (response && response.resultCode === 10) {
+ if (isApiSuccess(response)) {
  tag.updateStatus = 'sent';
  updateStats.sent++;
  updateStats.pending++;
@@ -1332,7 +1397,7 @@ const executeBatchLight = async () => {
  updateStats.sent = 0;
  updateStats.success = 0;
  updateStats.failed = 0;
- updateStats.pending = 0;
+ updateStats.pending = -1;
  multipleSelection.value.forEach(tag => { tag.updateStatus = 'updating'; });
 
  const cmdtoken = Date.now().toString();
@@ -1356,6 +1421,7 @@ const executeBatchLight = async () => {
  }); } catch (e) { console.warn('创建任务失败:', e); }
 
  try {
+ isApiCallInProgress.value = true;
  const tagsData = multipleSelection.value.map(tag => ({
  mac: tag.mac,
  ledrgb: tag.ledrgb || form.ledrgb,
@@ -1367,23 +1433,28 @@ const executeBatchLight = async () => {
 
  const response = await screenApi.lightTagLed(tagsData, config.lightTagsLedPath);
 
- if (response && response.resultCode === 10) {
- multipleSelection.value.forEach(tag => { tag.updateStatus = 'sent'; });
+ if (isApiSuccess(response)) {
+ multipleSelection.value.forEach(tag => {
+ if (tag.updateStatus === 'updating') tag.updateStatus = 'sent';
+ });
  updateStats.sent = tagsData.length;
- updateStats.pending = tagsData.length;
+ updateStats.pending = tagsData.length - updateStats.success - updateStats.failed;
  await taskApi.updateTaskStats(cmdtoken, { field: 'sent_count', increment: tagsData.length });
  ElMessage.success(`批量点灯已发送 ${tagsData.length} 个标签，等待回调确认...`);
  } else {
- multipleSelection.value.forEach(tag => { tag.updateStatus = 'failed'; });
+ multipleSelection.value.forEach(tag => {
+ if (tag.updateStatus === 'updating') tag.updateStatus = 'failed';
+ });
  updateStats.failed = tagsData.length;
  await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: tagsData.length });
  ElMessage.error('批量点灯请求失败');
  }
  } catch (error) {
- multipleSelection.value.forEach(tag => { tag.updateStatus = 'failed'; });
- updateStats.failed = multipleSelection.value.length;
- await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: multipleSelection.value.length });
- ElMessage.error('批量点灯失败: ' + (error.message || '网络错误'));
+ // 不标记为失败：PTL可能已收到请求并在处理，后续回调会更新真实状态
+ ElMessage.warning('批量点灯请求超时，等待回调确认...');
+ } finally {
+ isApiCallInProgress.value = false;
+ loadingLight.value = false;
  }
 
  pendingTimeout = setTimeout(async () => {
@@ -1406,7 +1477,15 @@ const executeBatchLight = async () => {
  try { await taskApi.completeTask(cmdtoken, updateStats.failed > 0 ? 'partial' : 'completed', tagResults.value); } catch (e) {}
  }, 600000);
 
- loadingLight.value = false;
+ // API调用完成后再检查一次：所有回调可能已在调用期间到达
+ if (updateStats.pending === 0 && currentTaskId.value) {
+ if (pendingTimeout) clearTimeout(pendingTimeout);
+ const taskId = currentTaskId.value;
+ currentTaskId.value = '';
+ storage.remove('screenRefresh.currentTaskId');
+ try { taskApi.completeTask(taskId, updateStats.failed > 0 ? 'partial' : 'completed', tagResults.value).catch(() => {}); } catch (e) {}
+ }
+
 };
 
 // ==================== 点灯: 排队模式 ====================
@@ -1461,7 +1540,7 @@ const executeSequentialLight = async () => {
 
  const response = await screenApi.lightTagLed(data, config.lightTagsLedPath);
 
- if (response && response.resultCode === 10) {
+ if (isApiSuccess(response)) {
  tag.updateStatus = 'sent';
  updateStats.sent++;
  updateStats.pending++;

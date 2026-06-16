@@ -145,9 +145,22 @@ async def proxy_ptl_request(path: str, request: Request):
         }
         log_service.add(response_data)
 
-        # 返回响应
+        # 返回响应，对写操作接口归一化响应格式
+        normalized_response = response_content
+        if path in array_apis or any(path.startswith(api) for api in array_apis):
+            if isinstance(normalized_response, list) and len(normalized_response) > 0:
+                first = normalized_response[0]
+                normalized_response = {
+                    "resultCode": first.get("resultCode", 0),
+                    "resultMsg": first.get("resultMsg", "")
+                }
+            elif isinstance(normalized_response, dict):
+                if "resultCode" not in normalized_response and "datalist" in normalized_response:
+                    normalized_response["resultCode"] = 10
+                    normalized_response["resultMsg"] = "success"
+
         return JSONResponse(
-            content=response_content if response_content is not None else {},
+            content=normalized_response if normalized_response is not None else {},
             status_code=response.status_code
         )
 
