@@ -437,39 +437,34 @@ const handleCallbackResult = async (data) => {
  (data.data?.result !== undefined ? data.data?.result : false));
  const message = data.message || data.data?.message || '';
 
- console.log('[回调] 收到回调:', { mac, success, type: data.type, tagStatus: allTags.value.find(t => t.mac === mac)?.updateStatus });
+ console.log('[回调] 收到回调:', { mac, success, type: data.type });
 
- // 在allTags中查找标签
- const tag = allTags.value.find(t => t.mac === mac);
- if (!tag) {
+ // 在allTags中查找所有匹配MAC的标签（支持同MAC多行）
+ const tags = allTags.value.filter(t => t.mac === mac);
+ if (tags.length === 0) {
  console.warn('[回调] 未找到标签MAC:', mac);
  return;
  }
 
- // 状态检查：只处理还在等待回调的标签（sent/updating），已完成的忽略（防重复处理）
- if (tag.updateStatus === 'success' || tag.updateStatus === 'failed' || tag.updateStatus === 'timeout') {
- console.warn('[回调] 标签已处理过（忽略重复回调）:', { mac, status: tag.updateStatus });
- return;
- }
- if (tag.updateStatus !== 'sent' && tag.updateStatus !== 'updating') {
- console.warn('[回调] 标签状态不匹配（忽略）:', { mac, status: tag.updateStatus });
+ // 检查是否有等待中的标签
+ const pendingTags = tags.filter(t => t.updateStatus === 'sent' || t.updateStatus === 'updating');
+ if (pendingTags.length === 0) {
+ console.warn('[回调] 无等待中的标签（忽略）:', { mac, statuses: tags.map(t => t.updateStatus) });
  return;
  }
 
- // 记录回调收到时间（来自callback timestamp）
+ // 记录回调收到时间
  const endTime = data.timestamp || new Date().toISOString();
 
- // 排队模式：只记录结果并通知waiter，统计由排队循环自己处理
+ // 排队模式：只记录结果并通知waiter
  const isSequential = callbackWaiters.has(mac);
  if (isSequential) {
- // 记录标签结果
  const idx = tagResults.value.findIndex(r => r.mac === mac);
  if (idx !== -1) {
  tagResults.value[idx].end_time = endTime;
  tagResults.value[idx].result = success ? 'success' : 'failed';
  tagResults.value[idx].message = message;
  }
- // 通知等待中的发送循环继续
  const waiter = callbackWaiters.get(mac);
  clearTimeout(waiter.timer);
  callbackWaiters.delete(mac);
@@ -483,21 +478,28 @@ const handleCallbackResult = async (data) => {
  return;
  }
 
+ // 更新所有等待中的标签状态
+ let firstUpdate = false;
+ pendingTags.forEach(tag => {
+ tag.updateStatus = success ? 'success' : 'failed';
+ if (!firstUpdate) {
  if (success) {
- tag.updateStatus = 'success';
  updateStats.success++;
- try { await taskApi.updateTaskStats(currentTaskId.value, { field: 'success_count', increment: 1 }); } catch (e) {}
+ try { taskApi.updateTaskStats(currentTaskId.value, { field: 'success_count', increment: 1 }); } catch (e) {}
  } else {
- tag.updateStatus = 'failed';
  updateStats.failed++;
- try { await taskApi.updateTaskStats(currentTaskId.value, { field: 'failed_count', increment: 1 }); } catch (e) {}
+ try { taskApi.updateTaskStats(currentTaskId.value, { field: 'failed_count', increment: 1 }); } catch (e) {}
  }
- // 仅在pending>0时递减（pending=-1表示API调用进行中，不递减）
+ firstUpdate = true;
+ }
+ });
+
+ // 递减pending
  if (updateStats.pending > 0) {
- updateStats.pending = Math.max(0, updateStats.pending - 1);
+ updateStats.pending = Math.max(0, updateStats.pending - pendingTags.length);
  }
 
- console.log('[回调] 状态已更新:', { mac, newStatus: tag.updateStatus, pending: updateStats.pending });
+ console.log('[回调] 状态已更新:', { mac, count: pendingTags.length, newStatus: success ? 'success' : 'failed', pending: updateStats.pending });
 
  // 记录标签结果
  const idx2 = tagResults.value.findIndex(r => r.mac === mac);
@@ -507,9 +509,10 @@ const handleCallbackResult = async (data) => {
  tagResults.value[idx2].message = message;
  }
 
- // 所有回调已收到，自动完成任务
- if (updateStats.pending === 0 && currentTaskId.value) {
+ // 所有回调已收到（成功+失败 >= 已发送）且API调用已结束，自动完成任务
+ if (currentTaskId.value && !isApiCallInProgress.value && (updateStats.success + updateStats.failed) >= updateStats.sent) {
  if (pendingTimeout) clearTimeout(pendingTimeout);
+ updateStats.pending = 0;
  const taskId = currentTaskId.value;
  currentTaskId.value = '';
  storage.remove('screenRefresh.currentTaskId');
@@ -863,9 +866,14 @@ const clearLightParams = () => {
  });
  ElMessage.success('灯设置已重置');
 };
-// 监听表单亮灯参数变化，自动同步到选中的标签
+// 监听表单亮灯参数变化，自动同步到所有标签
 watch([() => form.ledrgb, () => form.ledmode, () => form.outtime], ([ledrgb, ledmode, outtime]) => {
  selectedTags.value.forEach(tag => {
+ tag.ledrgb = ledrgb;
+ tag.ledstate = ledmode.toString();
+ tag.outtime = outtime.toString();
+ });
+ allTags.value.forEach(tag => {
  tag.ledrgb = ledrgb;
  tag.ledstate = ledmode.toString();
  tag.outtime = outtime.toString();
@@ -925,7 +933,11 @@ const executeSingleRefresh = async () => {
  updateStats.failed = 0;
  updateStats.pending = 0;
  // 标记所有选中标签为更新中
- multipleSelection.value.forEach(tag => { tag.updateStatus = 'updating'; });
+ multipleSelection.value.forEach(tag => {
+ tag.updateStatus = 'updating';
+ const allTag = allTags.value.find(t => t.mac === tag.mac);
+ if (allTag) allTag.updateStatus = 'updating';
+ });
  
  let sentCount = 0;
  const failedTags = [];
@@ -978,12 +990,16 @@ const executeSingleRefresh = async () => {
  if (isApiSuccess(response)) {
  sentCount++;
  tag.updateStatus = 'sent';
+ const allTag = allTags.value.find(t => t.mac === tag.mac);
+ if (allTag) allTag.updateStatus = 'sent';
  updateStats.sent++;
  updateStats.pending++;
  // 更新任务sent_count
  try { await taskApi.updateTaskStats(cmdtoken, { field: 'sent_count', increment: 1 }); } catch (e) {}
  } else {
  tag.updateStatus = 'failed';
+ const allTag2 = allTags.value.find(t => t.mac === tag.mac);
+ if (allTag2) allTag2.updateStatus = 'failed';
  updateStats.failed++;
  failedTags.push({ mac: tag.mac, msg: getApiErrorMsg(response) });
  try { await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: 1 }); } catch (e) {}
@@ -991,6 +1007,8 @@ const executeSingleRefresh = async () => {
  }
  catch (error) {
  tag.updateStatus = 'failed';
+ const allTag3 = allTags.value.find(t => t.mac === tag.mac);
+ if (allTag3) allTag3.updateStatus = 'failed';
  updateStats.failed++;
  failedTags.push({ mac: tag.mac, msg: error.message || '请求失败' });
  try { await taskApi.updateTaskStats(cmdtoken, { field: 'failed_count', increment: 1 }); } catch (e) {}
