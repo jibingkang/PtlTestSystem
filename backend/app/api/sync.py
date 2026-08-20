@@ -12,13 +12,21 @@ logger = logging.getLogger(__name__)
 from app.models.crud import (
     get_db, batch_create_or_update_tags, batch_create_or_update_routers,
     batch_create_or_update_styles, get_all_tags, get_all_routers, get_all_styles,
-    delete_tag, delete_router, delete_style
+    delete_tag, delete_router, delete_style, get_config_by_key
 )
 from app.core.config import settings
 from app.models.schemas import TagResponse, RouterResponse, StyleResponse
 from typing import List
 
 router = APIRouter(prefix="/sync", tags=["数据同步"])
+
+# 获取PTL系统地址（优先从数据库读取，否则使用默认配置）
+def get_ptl_base_url(db: Session = None):
+    if db:
+        config = get_config_by_key(db, "ptl_base_url")
+        if config and config.value:
+            return config.value
+    return settings.PTL_BASE_URL
 
 
 @router.post("/tags", summary="同步标签数据")
@@ -28,7 +36,8 @@ async def sync_tags(db: Session = Depends(get_db)):
     try:
         # 从PTL系统获取标签数据
         # 使用queryTagsInRouterId接口，传空数组查询所有基站
-        url = f"{settings.PTL_BASE_URL}/wms/associate/queryTagsInRouterId"
+        ptl_base_url = get_ptl_base_url(db)
+        url = f"{ptl_base_url}/wms/associate/queryTagsInRouterId"
         params = {"routers": []}
         
         # 打印请求信息
@@ -93,7 +102,8 @@ async def sync_routers(db: Session = Depends(get_db)):
     """从PTL系统同步基站数据到本地数据库"""
     try:
         # 从PTL系统获取基站数据
-        url = f"{settings.PTL_BASE_URL}/wms/associate/queryRouters"
+        ptl_base_url = get_ptl_base_url(db)
+        url = f"{ptl_base_url}/wms/associate/queryRouters"
         logger.info(f"正在请求PTL系统基站接口: {url}")
         response = requests.post(url, json={"routers": []}, timeout=30)
         logger.info(f"请求状态码: {response.status_code}")
@@ -137,7 +147,8 @@ async def sync_styles(db: Session = Depends(get_db)):
     """从PTL系统同步模板数据到本地数据库"""
     try:
         # 从PTL系统获取模板数据
-        url = f"{settings.PTL_BASE_URL}/wms/associate/getStyles"
+        ptl_base_url = get_ptl_base_url(db)
+        url = f"{ptl_base_url}/wms/associate/getStyles"
         response = requests.post(url, timeout=30)
         response.raise_for_status()
         data = response.json()
@@ -147,7 +158,7 @@ async def sync_styles(db: Session = Depends(get_db)):
             # 获取每个模板的详细信息（包含预览图）
             detailed_styles = []
             for style in styles:
-                style_detail = await get_style_detail(style["id"])
+                style_detail = await get_style_detail(style["id"], ptl_base_url)
                 if style_detail:
                     detailed_styles.append(style_detail)
                 else:
@@ -165,10 +176,10 @@ async def sync_styles(db: Session = Depends(get_db)):
         return {"resultCode": 0, "resultMsg": f"同步失败：{str(e)}"}
 
 
-async def get_style_detail(style_id: int):
+async def get_style_detail(style_id: int, ptl_base_url: str):
     """获取模板详细信息（包含预览图）"""
     try:
-        url = f"{settings.PTL_BASE_URL}/wms/associate/getStylesMsg"
+        url = f"{ptl_base_url}/wms/associate/getStylesMsg"
         response = requests.post(url, json={"id": style_id}, timeout=30)
         response.raise_for_status()
         data = response.json()

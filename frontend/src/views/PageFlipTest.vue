@@ -217,7 +217,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Picture, Download, Upload, UploadFilled } from '@element-plus/icons-vue'
 import * as XLSX from 'xlsx'
-import { screenApi, flipApi, syncApi } from '../api'
+import { screenApi, flipApi, syncApi, configApi } from '../api'
 import { storage } from '../utils/storage'
 
 // 模板
@@ -712,8 +712,23 @@ const handleKeyEvent = (data) => {
     })
 }
 
+// ==================== 加载配置 ====================
+const loadConfig = async () => {
+  try {
+    const response = await configApi.getConfig()
+    const data = response.data || response
+    if (data.ptl_base_url) {
+      config.ptlBaseUrl = data.ptl_base_url
+    }
+    console.log('PTL基础URL:', config.ptlBaseUrl)
+  } catch (error) {
+    console.error('加载配置失败:', error)
+  }
+}
+
 // ==================== 生命周期 ====================
-onMounted(() => {
+onMounted(async () => {
+  await loadConfig()
   loadStyles()
   connectWebSocket()
 })
